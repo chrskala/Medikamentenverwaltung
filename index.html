@@ -857,7 +857,8 @@ function renderRx(){const p=P(),el=$("rxBody"),sel=p.meds.filter(m=>m.order&&!m.
     h+=`${rxNote?`<p class="note">${esc(rxNote)}</p>`:""}<p class="muted">Was soll die Praxis aufs Rezept schreiben? Anhaken und die Zahl der Packungen wählen.</p>
     <div class="mlist">${avail.map(m=>`<div class="sel ${m.order?"on":""}">
       <label class="head" for="rs_${m.id}"><input type="checkbox" id="rs_${m.id}" data-rxsel="${m.id}" ${m.order?"checked":""}>
-        <span class="t">${esc(m.name)}<small>${reach(m)===null?"Vorrat unbekannt":`noch ${reach(m)} Tage`} · Packung ${m.packung} ${esc(unitShort(m))}</small></span></label>
+        <span class="t">${esc(m.name)}<small>Packung ${m.packung} ${esc(unitShort(m))}</small></span></label>
+      <div class="foot" style="padding-bottom:0">${rxStock(m)}</div>
       ${m.order?`<div class="foot"><span class="small muted" style="align-self:center">Packungen</span><span class="stepper"><button data-act="rx-qty" data-id="${m.id}" data-d="-1" aria-label="weniger">−</button><output>${m.menge}</output><button data-act="rx-qty" data-id="${m.id}" data-d="1" aria-label="mehr">+</button></span></div>`:""}
     </div>`).join("")||'<p class="muted">Alle Medikamente sind schon angefordert.</p>'}</div>
     ${pend.length?`<p class="small muted">${pend.length} bereits angefordert, siehe Schritt 3.</p>`:""}
@@ -900,6 +901,8 @@ function sendBox(src,to){return `<div class="card"><div class="kicker">Mail vers
   <a class="btn sec" id="${src}_gm" href="#" target="_blank" rel="noopener">Mit Gmail öffnen</a>
   <p class="small muted">„Mit Gmail öffnen“ füllt alles automatisch aus, wenn du Gmail nutzt.</p></div>`}
 function updSend(src,to){const v=$(src)?.value||"",s2=$(src+"_subj"),g=$(src+"_gm");if(s2)s2.textContent=splitMail(v).subj;if(g)g.href=gmailUrl(to,v)}
+function rxStock(m){const r=reach(m),pp=personOf(m),bd=pp&&pp.box&&pp.box.deducted&&inBox(m)&&boxInfo(pp)?boxLeftMed(pp,m):0;
+  return `<span class="mfacts">${m.bestand===""||m.bestand==null?'<span class="pill gray">Vorrat ?</span>':`<span class="pill ${lvl(m)}">Vorrat ${fmtN(m.bestand)} ${esc(unitShort(m))}${r!==null?" · "+r+" Tage":""}</span>`}${bd?`<span class="pill gray">Box ${bd} T.</span>`:""}</span>`}
 function docOptions(sel){return `<option value="">– bitte wählen –</option>`+S.docs.map(x=>`<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.name)}</option>`).join("")+`<option value="__new">+ Neuen Arzt anlegen …</option>`}
 $("rxBody").addEventListener("change",e=>{const id=e.target.dataset.rxsel;if(id){const m=P().meds.find(x=>x.id===id);m.order=e.target.checked;rxNote="";rxMsg=null;save();render()}
   if(rxStep===3&&e.target.type==="checkbox")pickInput(e)});

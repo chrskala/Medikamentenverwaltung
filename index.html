@@ -495,6 +495,7 @@ const diffD=(a,b)=>Math.round((new Date(a+"T12:00:00")-new Date(b+"T12:00:00"))/
 const fmtDay=iso=>{const d=new Date(iso+"T12:00:00");return ["So","Mo","Di","Mi","Do","Fr","Sa"][d.getDay()]+" "+String(d.getDate()).padStart(2,"0")+"."+String(d.getMonth()+1).padStart(2,"0")+"."};
 const inBox=m=>m.inBox!=null?m.inBox:((m.einheit||"Stück")==="Stück"&&(m.m+m.d+m.v+m.h)>0&&!/inj|tropf|spray|salbe|creme|gel|pflast|inhal|saft|l[öo]sung/i.test(m.form||""));
 const SLOTS=[["m","Morgens"],["d","Mittags"],["v","Abends"],["h","Zur Nacht"]];
+const slotNeed=(m,k,days)=>{const per=m[k]*((RHYTHM[m.rhythm]||RHYTHM.d1)[0]);return Math.round(per*days*2)/2};
 function migrateBox(p){const b=p.box;if(b&&!b.slots){const sl={};SLOTS.forEach(([k])=>{if(p.meds.some(m=>inBox(m)&&m[k]>0))sl[k]={start:b.start,days:b.days}});
   const cov={};Object.entries(b.cover||{}).forEach(([id,c])=>{cov[id]={};Object.keys(sl).forEach(k=>cov[id][k]=c)});p.box={slots:sl,deducted:b.deducted,cover:cov}}}
 const usedSlots=p=>SLOTS.filter(([k])=>p.meds.some(m=>inBox(m)&&m[k]>0));
@@ -592,6 +593,7 @@ let S=load();
 if(!S||!S.persons){const old=S;S={persons:[],current:null,threshold:14,me:{}};
   if(old&&old.meds&&old.meds.length){const p=newPerson(old.patient?.name||"Person 1");p.meds=old.meds;p.patient=old.patient;p.order=old.order||{};S.persons.push(p)}}
 function migrate(){
+  S.persons.forEach(p=>(p.meds||[]).forEach(m=>{if(m.bestand!==""&&m.bestand!=null){const v=num(m.bestand),r=Math.round(v*2)/2;if(Math.abs(v-r)>1e-6)m.bestand=String(r)}}));
 S.pzn=S.pzn||{};S.docs=S.docs||[];S.me=S.me||{};S.threshold=S.threshold||14;
 S.persons.forEach(p=>{const o=p.order=p.order||{};if(o.oDoc&&!o.docId)o.docId=findOrCreateDoc({name:o.oDoc,email:o.oDocMail||""}).id;
   ["oDoc","oDocMail","oPharm","oPharmMail","oPickup","msgOverride","msgBase","planOverride","planBase"].forEach(k=>delete o[k]);
@@ -673,7 +675,8 @@ let importNote=null;
 function medCard(m){const r=reach(m),flags=[];
   if(m.pending)flags.push(`<span class="pill pend">angefordert ${esc(m.pending.date)}</span>`);
   if(m.noName||m.check||m.doseCheck)flags.push('<span class="pill low">bitte prüfen</span>');
-  const stock=m.bestand===""||m.bestand==null?'<span class="pill gray">Vorrat ?</span>':`<span class="pill ${lvl(m)}">${fmtN(m.bestand)} ${esc(unitShort(m))}${r!==null?" · "+r+" Tage":""}</span>`;
+  const pp=personOf(m),bd=pp&&pp.box&&pp.box.deducted&&inBox(m)&&boxInfo(pp)?boxLeftMed(pp,m):0;
+  const stock=m.bestand===""||m.bestand==null?'<span class="pill gray">Vorrat ?</span>':`<span class="pill ${lvl(m)}">${fmtN(m.bestand)} ${esc(unitShort(m))}${bd?` + ${bd} T. Box`:""}${r!==null?" · "+r+" Tage":""}</span>`;
   return `<button class="mcard ${lvl(m)}" data-act="med-open" data-id="${m.id}">
     <span class="mname">${esc(m.noName?"Name fehlt":m.name)}${m.form?`<small>${esc(m.form)}</small>`:""}</span>
     <span class="mbody">${doseBox(m)}<span class="mfacts">${stock}${flags.join("")}</span></span></button>`}
@@ -705,10 +708,10 @@ function shMed(id){const p=P(),m=p.meds.find(x=>x.id===id);if(!m){closeSheet();r
   </div>
   <div class="card">${doseFields(m)}${m.doseHist?`<p class="small muted">Geändert am ${esc(m.doseHist.date)}, vorher ${esc(m.doseHist.old)}</p>`:""}</div>
   <div class="card"><div class="kicker">Vorrat</div>
-    <div class="grid2"><label for="md_b">Vorrat jetzt (${u})<input id="md_b" data-f="bestand" inputmode="decimal" value="${m.bestand===""||m.bestand==null?"":fmtN(m.bestand)}" placeholder="?"></label>
+    <div class="grid2"><label for="md_b">${P().box&&inBox(m)?"Vorrat außerhalb der Boxen":"Vorrat jetzt"} (${u})<input id="md_b" data-f="bestand" inputmode="decimal" value="${m.bestand===""||m.bestand==null?"":fmtN(m.bestand)}" placeholder="?"></label>
     <label for="md_pk">Packungsgröße (${u})<input id="md_pk" data-f="packung" inputmode="numeric" value="${esc(m.packung)}"></label></div>
     <label class="chk" for="md_box"><input type="checkbox" id="md_box" data-f="inBox" ${inBox(m)?"checked":""}> In Tagesbox</label>
-    <p class="small">${reach(m)===null?'<span class="pill gray">Reichweite unbekannt</span>':reachPill(m)}${P().box?.deducted&&inBox(m)&&boxInfo(P())&&boxLeftMed(P(),m)?` <span class="small muted">inkl. ${boxLeftMed(P(),m)} Tage in den Boxen</span>`:""}</p></div>
+    <p class="small">${reach(m)===null?'<span class="pill gray">Reichweite unbekannt</span>':reachPill(m)}${P().box?.deducted&&inBox(m)&&boxInfo(P())&&boxLeftMed(P(),m)?`<br><span class="small muted">Vorrat ${fmtN(m.bestand)} ${esc(unitShort(m))} reicht ${Math.floor(num(m.bestand)/daily(m))} Tage, dazu ${boxLeftMed(P(),m)} Tage in den Boxen</span>`:""}</p></div>
   ${medDel?`<div class="confirm"><b>${esc(m.name)} wirklich entfernen?</b><div class="btns"><button class="btn danger" data-act="med-del-yes">Ja, entfernen</button><button class="btn ghost" data-act="med-del-no">Abbrechen</button></div></div>`
   :`<button class="btn ghost block" data-act="med-del" style="color:var(--bad)">Medikament entfernen</button>`}
   <button class="btn block" data-act="sheet-close">Fertig</button>`;
@@ -742,7 +745,7 @@ function shBox(){const p=P(),bi=boxInfo(p);$("sheetTitle").textContent="Tagesbox
     .filter(x=>used.some(([k])=>k===x.k));
   const firstUntil=plan.length&&plan.length===used.length?plan.map(x=>addD(x.start,x.days-1)).sort()[0]:null;
   const f=x=>((RHYTHM[x.rhythm]||RHYTHM.d1)[0]);
-  const rows=p.meds.filter(inBox).map(m=>{const need=Math.round(used.reduce((a,[k])=>a+(d.slots[k]?.on?m[k]*f(m)*d.slots[k].days:0),0)*100)/100;if(!need)return "";
+  const rows=p.meds.filter(inBox).map(m=>{const need=used.reduce((a,[k])=>a+(d.slots[k]?.on?slotNeed(m,k,d.slots[k].days):0),0);if(!need)return "";
     const have=m.bestand===""||m.bestand==null?null:num(m.bestand);
     return `<div><span><b>${esc(m.name)}</b><br><span class="small muted">${esc(doseStr(m))}${m.rhythm&&m.rhythm!=="d1"?" · "+RHYTHM[m.rhythm][1]:""}</span></span><span class="r">${fmtN(need)} ${esc(unitShort(m))}${have!==null&&have<need?`<br><span class="pill out">nur ${fmtN(have)} da</span>`:""}</span></div>`}).join("");
   $("sheetBody").innerHTML=(used.length?slotCards:'<p class="note warn">Kein Medikament ist für die Tagesbox markiert.</p>')+`
@@ -762,7 +765,7 @@ function saveBox(){const p=P(),d=boxDraft;if(!d)return;migrateBox(p);
   const f=x=>((RHYTHM[x.rhythm]||RHYTHM.d1)[0]),short=[],log={};
   Object.entries(d.slots).forEach(([k,x])=>{if(!x.on)return;box.slots[k]={start:x.start,days:x.days};log[k]={start:x.start,days:x.days};p.meds.forEach(m=>{if(box.cover[m.id])delete box.cover[m.id][k]})});
   if(d.deduct)p.meds.filter(inBox).forEach(m=>{if(m.bestand===""||m.bestand==null)return;let have=num(m.bestand);
-    Object.entries(d.slots).forEach(([k,x])=>{if(!x.on||!(m[k]>0))return;const per=m[k]*f(m),need=per*x.days;
+    Object.entries(d.slots).forEach(([k,x])=>{if(!x.on||!(m[k]>0))return;const per=m[k]*f(m),need=slotNeed(m,k,x.days);
       if(have+1e-9<need){const c=per?Math.floor(have/per):0;(box.cover[m.id]=box.cover[m.id]||{})[k]=c;short.push(`${m.name} ${(SLOTS.find(z=>z[0]===k)||[,k])[1].toLowerCase()} (${c} Tage)`);have=0}
       else have-=need});
     m.bestand=String(Math.max(0,Math.round(have*100)/100))});

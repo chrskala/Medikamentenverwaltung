@@ -507,14 +507,13 @@ function boxInfo(p){if(!p?.box)return null;migrateBox(p);const sl=p.box.slots||{
   return {rows,until,left:first.left,first,next,due:diffD(todayIso(),next)>=0,empty:first.left===0,buf}}
 const personOf=m=>S.persons.find(p=>p.meds.includes(m));
 function reach(m){const d=daily(m),b=num(m.bestand);if(!d||m.bestand===""||m.bestand==null)return null;
-  const p=personOf(m),bi=p&&p.box&&p.box.deducted&&inBox(m)?boxInfo(p):null;return Math.floor(b/d)+(bi?boxLeftMed(p,m):0)}
+  return Math.floor(b/d)}
 function boxLeftMed(p,m){const sl=p.box.slots||{};let left=Infinity;
   SLOTS.forEach(([k])=>{if(!(m[k]>0))return;const s=sl[k];if(!s||!(s.days>0)){left=0;return}
     const c=p.box.cover?.[m.id]?.[k];const l=(c!=null&&c<s.days)?Math.max(0,diffD(addD(s.start,c-1),todayIso())+1):slotInfo(s).left;left=Math.min(left,l)});
   return left===Infinity?0:left}
 function reachPill(m){const r=reach(m);if(r===null)return '<span class="pill">Vorrat ?</span>';
-  const until=new Date(Date.now()+r*864e5).toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit"});
-  const cls=r<=3?"out":r<S.threshold?"low":"";return `<span class="pill ${cls}">${r} Tage · bis ${until}</span>`}
+  const cls=r<=3?"out":r<S.threshold?"low":"";return `<span class="pill ${cls}">Vorrat reicht ${r} Tage</span>`}
 const doseStr=m=>[m.m,m.d,m.v,m.h].map(x=>String(x).replace(".5","½").replace("0½","½")).join("-");
 const doseLabel=m=>{const r=m.rhythm&&m.rhythm!=="d1"?" · "+RHYTHM[m.rhythm][1]:"";const sum=m.m+m.d+m.v+m.h;return (sum?doseStr(m)+(m.einheit&&m.einheit!=="Stück"?" "+m.einheit:"")+r:(m.frei||"keine Dosierung")+(m.frei?"":r))};
 function setDose(m,v){const before=doseLabel(m);Object.assign(m,v);m.doseCheck=false;const after=doseLabel(m);if(before!==after)m.doseHist={date:today(),old:before}}
@@ -676,7 +675,7 @@ function medCard(m){const r=reach(m),flags=[];
   if(m.pending)flags.push(`<span class="pill pend">angefordert ${esc(m.pending.date)}</span>`);
   if(m.noName||m.check||m.doseCheck)flags.push('<span class="pill low">bitte prüfen</span>');
   const pp=personOf(m),bd=pp&&pp.box&&pp.box.deducted&&inBox(m)&&boxInfo(pp)?boxLeftMed(pp,m):0;
-  const stock=m.bestand===""||m.bestand==null?'<span class="pill gray">Vorrat ?</span>':`<span class="pill ${lvl(m)}">${fmtN(m.bestand)} ${esc(unitShort(m))}${bd?` + ${bd} T. Box`:""}${r!==null?" · "+r+" Tage":""}</span>`;
+  const stock=m.bestand===""||m.bestand==null?'<span class="pill gray">Vorrat ?</span>':`<span class="pill ${lvl(m)}">Vorrat ${fmtN(m.bestand)} ${esc(unitShort(m))}${r!==null?" · "+r+" Tage":""}</span>${bd?`<span class="pill gray">Box ${bd} T.</span>`:""}`;
   return `<button class="mcard ${lvl(m)}" data-act="med-open" data-id="${m.id}">
     <span class="mname">${esc(m.noName?"Name fehlt":m.name)}${m.form?`<small>${esc(m.form)}</small>`:""}</span>
     <span class="mbody">${doseBox(m)}<span class="mfacts">${stock}${flags.join("")}</span></span></button>`}
@@ -711,7 +710,7 @@ function shMed(id){const p=P(),m=p.meds.find(x=>x.id===id);if(!m){closeSheet();r
     <div class="grid2"><label for="md_b">${P().box&&inBox(m)?"Vorrat außerhalb der Boxen":"Vorrat jetzt"} (${u})<input id="md_b" data-f="bestand" inputmode="decimal" value="${m.bestand===""||m.bestand==null?"":fmtN(m.bestand)}" placeholder="?"></label>
     <label for="md_pk">Packungsgröße (${u})<input id="md_pk" data-f="packung" inputmode="numeric" value="${esc(m.packung)}"></label></div>
     <label class="chk" for="md_box"><input type="checkbox" id="md_box" data-f="inBox" ${inBox(m)?"checked":""}> In Tagesbox</label>
-    <p class="small">${reach(m)===null?'<span class="pill gray">Reichweite unbekannt</span>':reachPill(m)}${P().box?.deducted&&inBox(m)&&boxInfo(P())&&boxLeftMed(P(),m)?`<br><span class="small muted">Vorrat ${fmtN(m.bestand)} ${esc(unitShort(m))} reicht ${Math.floor(num(m.bestand)/daily(m))} Tage, dazu ${boxLeftMed(P(),m)} Tage in den Boxen</span>`:""}</p></div>
+    <p class="small">${reach(m)===null?'<span class="pill gray">Reichweite unbekannt</span>':reachPill(m)}${P().box?.deducted&&inBox(m)&&boxInfo(P())&&boxLeftMed(P(),m)?`<br><span class="small muted">Zusätzlich ${boxLeftMed(P(),m)} Tage in den Boxen</span>`:""}</p></div>
   ${medDel?`<div class="confirm"><b>${esc(m.name)} wirklich entfernen?</b><div class="btns"><button class="btn danger" data-act="med-del-yes">Ja, entfernen</button><button class="btn ghost" data-act="med-del-no">Abbrechen</button></div></div>`
   :`<button class="btn ghost block" data-act="med-del" style="color:var(--bad)">Medikament entfernen</button>`}
   <button class="btn block" data-act="sheet-close">Fertig</button>`;

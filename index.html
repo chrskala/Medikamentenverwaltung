@@ -53,6 +53,12 @@ p{margin:0}
 .top .app{font:700 .8rem var(--f-body);letter-spacing:.06em;text-transform:uppercase;opacity:.85;white-space:nowrap}
 .personbtn{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:8px;background:rgba(255,255,255,.16);color:inherit;border:0;border-radius:10px;padding:8px 12px;font:700 1.05rem var(--f-display);cursor:pointer;text-align:left}
 .personbtn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.boxbar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;width:100%;border:0;cursor:pointer;text-align:left;font:500 .84rem var(--f-body);color:var(--ink);background:var(--accent-soft);padding:8px max(14px,calc((100% - 620px)/2 + 14px))}
+.boxbar span:last-child{font-weight:700;color:var(--accent)}
+.boxbar.due{background:var(--warn-soft)}.boxbar.due span:last-child{color:var(--warn)}
+.boxbar.bad{background:var(--bad-soft);color:var(--bad)}.boxbar.bad span:last-child{color:var(--bad)}
+.chip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.bxsum{background:var(--accent-soft);border-radius:10px;padding:10px 12px;font-size:1.05rem}
 
 /* Ansichten */
 main{padding-bottom:calc(var(--navh) + 24px + env(safe-area-inset-bottom,0px))}
@@ -179,6 +185,7 @@ input.filein::file-selector-button{font:700 1rem var(--f-body);background:var(--
     <span class="app">Medikamente</span>
     <button class="personbtn" id="personBtn" data-act="persons" aria-label="Person wechseln"><span id="personName"></span><span aria-hidden="true">▾</span></button>
   </div>
+  <button class="boxbar" id="boxBar" data-act="box" hidden></button>
 </header>
 
 <main>
@@ -631,7 +638,7 @@ function render(){
   const p=P();$("personName").textContent=p.name;
   const p2=p.meds.filter(m=>!m.pending&&isLow(m)).length+p.meds.filter(m=>m.pending).length;
   $("rxBadge").hidden=!p2;$("rxBadge").textContent=p2;
-  const hb=boxInfo(p);document.querySelector('.nav [data-view="home"]').classList.toggle("dot",!!(hb&&hb.due));
+  const hb=boxInfo(p);document.querySelector('.nav [data-view="home"]').classList.toggle("dot",!!(hb&&hb.due));renderBoxBar();
   if(view==="home")renderHome();if(view==="meds")renderMeds();if(view==="rx")renderRx();if(view==="more")renderMore();
 }
 document.querySelectorAll(".nav button").forEach(b=>b.onclick=()=>{if(b.dataset.view==="rx"&&view!=="rx")rxEnter();go(b.dataset.view)});
@@ -661,9 +668,12 @@ function renderHome(){
     h+=`<div class="card ok"><div class="kicker">Alles versorgt</div><p>${nxt?`Als Nächstes wird <b>${esc(nxt.name)}</b> knapp, in ${reach(nxt)} Tagen.`:"Kein Medikament ist knapp."}</p></div>`}
   const bi=boxInfo(p);
   h+=bi?`<div class="card ${bi.empty?"warn":bi.due?"warn":""}"><div class="kicker">Tagesboxen</div>
-    <div class="rows">${bi.rows.map(r=>`<div><b>${r.l}</b><span class="r">${r.until?(r.left?`bis ${fmtDay(r.until)} · ${r.left} T.`:"leer"):"nicht gerichtet"}</span></div>`).join("")}</div>
+    <div class="big">${bi.empty?"leer":bi.left+" "+(bi.left===1?"Tag":"Tage")}</div>
+    <p class="small muted">${bi.empty?"Mindestens eine Box ist leer.":`reichen die Boxen noch, bis <b>${fmtDay(bi.until)}</b>`}</p>
+    <div class="rows">${bi.rows.map(r=>`<div><b>${r.l}</b><span class="r">${r.until?(r.left?`${r.left} ${r.left===1?"Tag":"Tage"} · bis ${fmtDay(r.until)}`:"leer"):"nicht gerichtet"}</span></div>`).join("")}</div>
     <p class="small ${bi.due?"":"muted"}">${bi.due?`<b>Jetzt neu richten</b> (Puffer ${bi.buf} Tage)`:`Neu richten am <b>${fmtDay(bi.next)}</b>`}</p>
-    <button class="btn ${bi.due?"":"sec"} block" data-act="box">Boxen gerichtet</button></div>`
+    <button class="btn ${bi.due?"":"sec"} block" data-act="box">Boxen gerichtet</button>
+    ${!bi.due?`<a class="btn ghost sm block" href="${esc(calUrl(p,bi))}" target="_blank" rel="noopener">Erinnerung ${fmtDay(bi.next)} im Kalender eintragen</a>`:""}</div>`
     :`<div class="card"><div class="kicker">Tagesboxen</div><p class="small muted">Richtest du Tagesboxen? Dann hier eintragen, die App erinnert ans Neurichten.</p><button class="btn sec block" data-act="box">Boxen gerichtet</button></div>`;
   if(unk.length)h+=`<div class="card"><div class="kicker">Vorrat unbekannt</div><p>Bei ${unk.length} Medikament${unk.length>1?"en":""} fehlt der Vorrat. Ohne Vorrat warnt die App nicht rechtzeitig.</p><button class="btn sec block" data-act="stock">Bestand zählen</button></div>`;
   el.innerHTML=h;
@@ -728,50 +738,62 @@ $("sheetBody").addEventListener("change",e=>{
 
 /* ===== Tagesboxen richten ===== */
 let boxDraft=null;
-function shBox(){const p=P(),bi=boxInfo(p);$("sheetTitle").textContent="Tagesboxen gerichtet";
-  const used=usedSlots(p);
-  if(!boxDraft){boxDraft={deduct:true,slots:{}};used.forEach(([k])=>{const old=p.box?.slots?.[k],oi=old&&old.days>0?slotInfo(old):null;
-    boxDraft.slots[k]={on:true,days:old?.days||14,start:oi&&oi.left>0?addD(oi.until,1):todayIso()}})}
+function boxDefaults(p,k){const old=p.box?.slots?.[k],oi=old&&old.days>0?slotInfo(old):null;
+  return {on:true,rem:oi?oi.left:0,add:old?.add||7}}
+function medLeftSlot(p,m,k){const s=p.box?.slots?.[k];if(!s||!(s.days>0))return 0;const c=p.box.cover?.[m.id]?.[k];
+  return (c!=null&&c<s.days)?Math.max(0,diffD(addD(s.start,c-1),todayIso())+1):slotInfo(s).left}
+function shBox(){const p=P();$("sheetTitle").textContent="Tagesboxen gerichtet";
+  const used=usedSlots(p),T=todayIso();
+  if(!boxDraft){boxDraft={deduct:true,slots:{}};used.forEach(([k])=>boxDraft.slots[k]=boxDefaults(p,k))}
   const d=boxDraft,buf=S.boxBuffer??2;
-  const slotCards=used.map(([k,l])=>{const x=d.slots[k],old=p.box?.slots?.[k],oi=old&&old.days>0?slotInfo(old):null;
+  const slotCards=used.map(([k,l])=>{const x=d.slots[k],old=p.box?.slots?.[k],oi=old&&old.days>0?slotInfo(old):null,tot=x.rem+x.add;
     return `<div class="card"><label class="chk" for="bxOn_${k}"><input type="checkbox" id="bxOn_${k}" data-bx="on" data-k="${k}" ${x.on?"checked":""}> <b>${l}</b> gerichtet</label>
-    ${x.on?`<div class="grid2"><label for="bxDays_${k}">Anzahl Tage<input id="bxDays_${k}" data-bx="days" data-k="${k}" inputmode="numeric" value="${x.days}" style="font-weight:700"></label>
-      <label for="bxStart_${k}">Ab<input id="bxStart_${k}" type="date" data-bx="start" data-k="${k}" value="${x.start}"></label></div>
-      <div class="chips">${[7,10,14,21,28].map(n=>`<button class="chip" data-act="bx-days" data-k="${k}" data-n="${n}">${n}</button>`).join("")}</div>
-      <p class="small">Reicht bis <b>${fmtDay(addD(x.start,x.days-1))}</b>${oi&&oi.left?` <span class="muted">(bisher bis ${fmtDay(oi.until)})</span>`:""}</p>`
-    :`<p class="small muted">${oi?(oi.left?`Bleibt wie bisher: bis ${fmtDay(oi.until)}`:"Bleibt leer"):"Nicht gerichtet"}</p>`}</div>`}).join("");
-  const plan=SLOTS.map(([k])=>{const x=d.slots[k];if(x&&x.on)return {k,start:x.start,days:x.days};const o=p.box?.slots?.[k];return o&&o.days>0?{k,...o}:null}).filter(Boolean)
-    .filter(x=>used.some(([k])=>k===x.k));
-  const firstUntil=plan.length&&plan.length===used.length?plan.map(x=>addD(x.start,x.days-1)).sort()[0]:null;
-  const f=x=>((RHYTHM[x.rhythm]||RHYTHM.d1)[0]);
-  const rows=p.meds.filter(inBox).map(m=>{const need=used.reduce((a,[k])=>a+(d.slots[k]?.on?slotNeed(m,k,d.slots[k].days):0),0);if(!need)return "";
+    ${x.on?`<div class="grid2"><label for="bxRem_${k}">Noch volle Boxen<input id="bxRem_${k}" data-bx="rem" data-k="${k}" inputmode="numeric" value="${x.rem}"></label>
+      <label for="bxAdd_${k}">Neu gerichtet<input id="bxAdd_${k}" data-bx="add" data-k="${k}" inputmode="numeric" value="${x.add}" style="font-weight:700"></label></div>
+      <div class="chips"><span class="small muted" style="align-self:center">Neu:</span>${[7,10,14,21,28].map(n=>`<button class="chip${x.add===n?" on":""}" data-act="bx-days" data-k="${k}" data-n="${n}">${n}</button>`).join("")}</div>
+      <p class="bxsum">${x.rem} voll + ${x.add} neu = <b>${tot} Tage</b><br><span class="small">reicht bis <b>${fmtDay(addD(T,tot-1))}</b></span></p>`
+    :`<p class="small muted">${oi?(oi.left?`Bleibt wie bisher: noch ${oi.left} Tage, bis ${fmtDay(oi.until)}`:"Ist leer"):"Nicht gerichtet"}</p>`}</div>`}).join("");
+  const ends=used.map(([k])=>{const x=d.slots[k];if(x&&x.on)return addD(T,x.rem+x.add-1);const o=p.box?.slots?.[k];return o&&o.days>0?slotInfo(o).until:null});
+  const firstUntil=ends.length&&ends.every(Boolean)?ends.slice().sort()[0]:null;
+  const rows=p.meds.filter(inBox).map(m=>{const need=used.reduce((a,[k])=>a+(d.slots[k]?.on?slotNeed(m,k,d.slots[k].add):0),0);if(!need)return "";
     const have=m.bestand===""||m.bestand==null?null:num(m.bestand);
     return `<div><span><b>${esc(m.name)}</b><br><span class="small muted">${esc(doseStr(m))}${m.rhythm&&m.rhythm!=="d1"?" · "+RHYTHM[m.rhythm][1]:""}</span></span><span class="r">${fmtN(need)} ${esc(unitShort(m))}${have!==null&&have<need?`<br><span class="pill out">nur ${fmtN(have)} da</span>`:""}</span></div>`}).join("");
-  $("sheetBody").innerHTML=(used.length?slotCards:'<p class="note warn">Kein Medikament ist für die Tagesbox markiert.</p>')+`
-  ${firstUntil?`<p class="note ok">Zuerst leer: <b>${fmtDay(firstUntil)}</b> · Erinnerung zum Neurichten am <b>${fmtDay(addD(firstUntil,-buf))}</b></p>`:""}
-  <div class="card"><label class="chk" for="bxDed"><input type="checkbox" id="bxDed" ${d.deduct?"checked":""}> Tabletten vom Vorrat abziehen</label>
-    <p class="small muted">So viel wandert aus dem Vorrat in die Boxen:</p>
+  $("sheetBody").innerHTML=(used.length?`<p class="note">Zähle die <b>vollen Boxen ab heute</b>. Die Box für heute zählt mit, solange sie noch nicht genommen ist.</p>`+slotCards:'<p class="note warn">Kein Medikament ist für die Tagesbox markiert.</p>')+`
+  ${firstUntil?`<p class="note ok">Boxen reichen bis <b>${fmtDay(firstUntil)}</b> (noch ${diffD(firstUntil,T)+1} Tage) · neu richten am <b>${fmtDay(addD(firstUntil,-buf))}</b></p>`:""}
+  <div class="card"><label class="chk" for="bxDed"><input type="checkbox" id="bxDed" ${d.deduct?"checked":""}> Neu gerichtete Tabletten vom Vorrat abziehen</label>
+    <p class="small muted">Nur die neuen Boxen zählen, die vollen waren schon abgezogen. So viel wandert jetzt aus dem Vorrat in die Boxen:</p>
     <div class="rows">${rows||'<p class="muted small">Nichts ausgewählt.</p>'}</div>
     <p class="small muted">Nicht in der Box sind z. B. Insulin, Tropfen oder Sprays. Das lässt sich pro Medikament unter „In Tagesbox“ ändern.</p></div>
   <button class="btn block" data-act="bx-save" ${used.some(([k])=>d.slots[k]?.on)?"":"disabled"}>Speichern</button>
-  ${(p.boxLog||[]).length?`<div class="card"><div class="kicker">Zuletzt gerichtet</div><div class="rows">${p.boxLog.slice(-5).reverse().map(x=>`<div><span>${fmtDay(x.at)}</span><span class="r">${x.slots?Object.entries(x.slots).map(([k,v])=>`${(SLOTS.find(z=>z[0]===k)||[,k])[1]} ${v.days}`).join(", "):x.days+" Tage"}</span></div>`).join("")}</div></div>`:""}`;
+  ${(p.boxLog||[]).length?`<div class="card"><div class="kicker">Zuletzt gerichtet</div><div class="rows">${p.boxLog.slice(-5).reverse().map(x=>`<div><span>${fmtDay(x.at)}</span><span class="r">${x.slots?Object.entries(x.slots).map(([k,v])=>`${(SLOTS.find(z=>z[0]===k)||[,k])[1]} ${v.add!=null?v.rem+"+"+v.add:v.days}`).join(", "):x.days+" Tage"}</span></div>`).join("")}</div></div>`:""}`;
   $("bxDed").onchange=e=>{boxDraft.deduct=e.target.checked}}
 $("sheetBody").addEventListener("change",e=>{if(sheetKind!=="box")return;const t=e.target,k=t.dataset.k,w=t.dataset.bx;if(!w||!boxDraft?.slots[k])return;const x=boxDraft.slots[k];
-  if(w==="on")x.on=t.checked;if(w==="days")x.days=Math.max(1,Math.min(90,Math.round(num(t.value))||14));if(w==="start"&&t.value)x.start=t.value;
+  if(w==="on")x.on=t.checked;if(w==="rem")x.rem=Math.max(0,Math.min(90,Math.round(num(t.value))||0));if(w==="add")x.add=Math.max(1,Math.min(90,Math.round(num(t.value))||7));
   const y=$("sheet").querySelector(".sheet-body").scrollTop;shBox();$("sheet").querySelector(".sheet-body").scrollTop=y});
 function saveBox(){const p=P(),d=boxDraft;if(!d)return;migrateBox(p);
   const box=p.box||{slots:{},cover:{}};box.slots=box.slots||{};box.cover=box.cover||{};
-  const f=x=>((RHYTHM[x.rhythm]||RHYTHM.d1)[0]),short=[],log={};
-  Object.entries(d.slots).forEach(([k,x])=>{if(!x.on)return;box.slots[k]={start:x.start,days:x.days};log[k]={start:x.start,days:x.days};p.meds.forEach(m=>{if(box.cover[m.id])delete box.cover[m.id][k]})});
+  const f=x=>((RHYTHM[x.rhythm]||RHYTHM.d1)[0]),short=[],log={},T=todayIso();
+  const oldLeft={};p.meds.filter(inBox).forEach(m=>{oldLeft[m.id]={};Object.keys(d.slots).forEach(k=>oldLeft[m.id][k]=medLeftSlot(p,m,k))});
+  const on=Object.entries(d.slots).filter(([,x])=>x.on);
+  on.forEach(([k,x])=>{box.slots[k]={start:T,days:x.rem+x.add,add:x.add};log[k]={rem:x.rem,add:x.add};
+    p.meds.forEach(m=>{if(box.cover[m.id])delete box.cover[m.id][k];const ol=oldLeft[m.id]?.[k];if(ol!=null&&box.slots&&ol<x.rem&&m[k]>0)(box.cover[m.id]=box.cover[m.id]||{})[k]=ol})});
   if(d.deduct)p.meds.filter(inBox).forEach(m=>{if(m.bestand===""||m.bestand==null)return;let have=num(m.bestand);
-    Object.entries(d.slots).forEach(([k,x])=>{if(!x.on||!(m[k]>0))return;const per=m[k]*f(m),need=slotNeed(m,k,x.days);
-      if(have+1e-9<need){const c=per?Math.floor(have/per):0;(box.cover[m.id]=box.cover[m.id]||{})[k]=c;short.push(`${m.name} ${(SLOTS.find(z=>z[0]===k)||[,k])[1].toLowerCase()} (${c} Tage)`);have=0}
+    on.forEach(([k,x])=>{if(!(m[k]>0))return;const per=m[k]*f(m),need=slotNeed(m,k,x.add);
+      if(have+1e-9<need){const c=Math.min(box.cover[m.id]?.[k]??x.rem,x.rem)+(per?Math.floor(have/per):0);(box.cover[m.id]=box.cover[m.id]||{})[k]=c;short.push(`${m.name} ${(SLOTS.find(z=>z[0]===k)||[,k])[1].toLowerCase()} (${c} Tage)`);have=0}
       else have-=need});
     m.bestand=String(Math.max(0,Math.round(have*100)/100))});
   box.deducted=d.deduct||!!box.deducted;p.box=box;
-  p.boxLog=(p.boxLog||[]).concat([{at:todayIso(),slots:log}]).slice(-20);
+  p.boxLog=(p.boxLog||[]).concat([{at:T,slots:log}]).slice(-20);
   boxDraft=null;save();closeSheet();const bi=boxInfo(p);
-  toast(short.length?`Gespeichert. Zu wenig Vorrat: ${short.join(", ")}. Bitte Rezept anfordern.`:bi&&bi.first.until?`Gespeichert. Zuerst leer: ${bi.first.l.toLowerCase()} am ${fmtDay(bi.first.until)}, Erinnerung am ${fmtDay(bi.next)}`:"Gespeichert.",null,null,short.length?8000:6000)}
+  toast(short.length?`Gespeichert. Zu wenig Vorrat: ${short.join(", ")}. Bitte Rezept anfordern.`:bi&&bi.first.until?`Gespeichert. Boxen reichen bis ${fmtDay(bi.first.until)} Erinnerung jetzt im Kalender eintragen?`:"Gespeichert.",
+    !short.length&&bi&&!bi.due?"Kalender":null,!short.length&&bi&&!bi.due?()=>window.open(calUrl(p,bi),"_blank","noopener"):null,short.length?8000:9000)}
+function calUrl(p,bi){const d=bi.next.replace(/-/g,""),txt=`Tagesboxen neu richten (${p.name})`,
+  det=`Die Tagesboxen reichen bis ${fmtDay(bi.until)} Nach dem Richten in der App eintragen: ${location.origin+location.pathname}`;
+  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(txt)}&dates=${d}T090000/${d}T091500&ctz=Europe/Berlin&details=${encodeURIComponent(det)}`}
+function renderBoxBar(){const el=$("boxBar"),p=P(),bi=boxInfo(p);if(!bi){el.hidden=true;return}
+  el.hidden=false;el.className="boxbar"+(bi.empty?" bad":bi.due?" due":"");
+  el.innerHTML=bi.empty?`<b>Tagesboxen leer</b><span>jetzt richten ›</span>`
+    :`<span>Boxen: noch <b>${bi.left} ${bi.left===1?"Tag":"Tage"}</b> · bis ${fmtDay(bi.until)}</span><span>${bi.due?"neu richten ›":"Richten "+fmtDay(bi.next)}</span>`}
 
 /* ===== Plan einlesen ===== */
 function shImport(){$("sheetTitle").textContent="Plan einlesen";
